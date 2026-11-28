@@ -1,0 +1,53 @@
+version: '3.9'
+
+services:
+  bot:
+    build: .
+    container_name: leadhunter_bot
+    depends_on:
+      - postgres
+      - redis
+    env_file:
+      - .env
+    volumes:
+      - .:/app
+    restart: unless-stopped
+    command: python -m app.bot.main
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: leadhunter_postgres
+    environment:
+      POSTGRES_USER: leadhunter
+      POSTGRES_PASSWORD: leadhunter
+      POSTGRES_DB: leadhunter
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: leadhunter_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  migrations:
+    build: .
+    container_name: leadhunter_migrations
+    depends_on:
+      - postgres
+    env_file:
+      - .env
+    volumes:
+      - .:/app
+    command: alembic upgrade head
+    restart: on-failure
+
+volumes:
+  postgres_data:
+  redis_data:

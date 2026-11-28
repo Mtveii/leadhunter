@@ -1,0 +1,196 @@
+import asyncio
+import logging
+from typing import Any
+
+from app.core.config import settings
+from app.core.utils import domain_from_url, normalize_url
+from app.enrichment.page_enricher import PageEnricher
+from app.services.scoring_service import ScoringService
+from app.sources.base import SourceAdapter
+
+logger = logging.getLogger(__name__)
+
+
+class SearchService:
+    def __init__(
+        self,
+        sources: list[SourceAdapter] | None = None,
+        enricher: PageEnricher | None = None,
+        scorer: ScoringService | None = None,
+        profile: dict[str, Any] | None = None,
+    ):
+        self.sources = sources or []
+        self.enricher = enricher
+        self.scorer = scorer or ScoringService()
+        self.profile = profile or {}
+
+    def register_source(self, source: SourceAdapter):
+        self.sources.append(source)
+
+    async def _collect(self, mode: str, query: Any, region: str | None, limit: int) -> list[dict[str, Any]]:
+        tasks = []
+        for source in self.sources:
+            if mode == "active":
+                tasks.append(source.search_active(query=query, region=region, limit=limit))
+            else:
+                tasks.append(source.search_opportunity(profile=query, region=region, limit=limit))
+        if not tasks:
+            return []
+        responses = await asyncio.gather(*tasks, return_exceptions=True)
+        results: list[dict[str, Any]] = []
+        for source, response in zip(self.sources, responses):
+            if isinstance(response, Exception):
+                logger.warning("Source %s failed: %s: %s", source.name, type(response).__name__, response)
+                continue
+            if not isinstance(response, list):
+                logger.warning("Source %s returned non-list response", source.name)
+                continue
+            for item in response:
+                if isinstance(item, dict):
+                    results.append(item)
+        return results
+
+    @staticmethod
+    def _dedupe(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen: set[str] = set()
+        unique: list[dict[str, Any]] = []
+        for item in items:
+            url = normalize_url(item.get("evidence", {}).get("source_url"))
+            if not url:
+                continue
+            domain = domain_from_url(url) or ""
+            key = url or item.get("lead_id") or item.get("normalized_name")
+            domain_key = f"domain:{domain}:{(item.get('normalized_name') or '').lower()}" if domain else ""
+            if key in seen or (domain_key and domain_key in seen):
+                continue
+            seen.add(key)
+            if domain_key:
+                seen.add(domain_key)
+            unique.append(item)
+        return unique
+
+    async def _finish(
+        self,
+        items: list[dict[str, Any]],
+        profile: dict[str, Any],
+        max_results: int,
+        enrich: bool,
+    ) -> list[dict[str, Any]]:
+        unique = self._dedupe(items)[: max(max_results * 3, max_results)]
+        if enrich and self.enricher:
+            unique = await self.enricher.enrich_leads(unique)
+        for lead in unique:
+            lead["score"] = self.scorer.calculate(lead, profile)
+            lead["lead_score"] = lead["score"]["total_score"]
+            lead["confidence"] = lead["score"]["confidence"]
+        unique.sort(key=lambda lead: lead["lead_score"], reverse=True)
+        return unique[:max_results]
+
+    async def search_active_demand(
+        self,
+        query: str,
+        region: str | None = None,
+        budget_min: str | None = None,
+        max_results: int = 10,
+        profile: dict[str, Any] | None = None,
+        enrich: bool = True,
+    ) -> list[dict[str, Any]]:
+        active_profile = dict(self.profile)
+        if profile:
+            active_profile.update(profile)
+        if budget_min:
+            active_profile["minimum_budget"] = budget_min
+        items = await self._collect("active", query, region, max_results)
+        normalized = []
+        for item in items:
+            url = normalize_url(item.get("url"))
+            if not url:
+                continue
+            normalized.append({
+                "lead_id": item.get("lead_id") or url,
+                "normalized_name": item.get("title") or item.get("company") or domain_from_url(url) or url,
+                "company_name": item.get("company"),
+                "lead_type": "explicit_demand",
+                "country": region or item.get("country") or item.get("location"),
+                "industry": item.get("category"),
+                "status": "new",
+                "budget": item.get("budget"),
+                "competition": item.get("competition"),
+                "description": item.get("description"),
+                "evidence": {
+                    "source_name": item.get("source_name") or url.split("/")[2],
+                    "source_url": url,
+                    "evidence_text": item.get("description") or "",
+                    "published_at": item.get("date"),
+                    "verification_status": "verified" if item.get("verified_url") else "pending",
+                },
+                "contact": {
+                    "contact_type": item.get("contact_type") or "unknown",
+                    "contact_value": item.get("contact_value") or "",
+                    "source_url": url,
+                },
+            })
+        return await self._finish(normalized, active_profile, max_results, enrich)
+
+    async def search_opportunity(
+        self,
+        profile: dict[str, Any],
+        region: str | None = None,
+        max_results: int = 10,
+        enrich: bool = True,
+    ) -> list[dict[str, Any]]:
+        active_profile = dict(self.profile)
+        active_profile.update(profile or {})
+        items = await self._collect("opportunity", active_profile, region, max_results)
+        normalized = []
+        for item in items:
+            url = normalize_url(item.get("url"))
+            if not url:
+                continue
+            normalized.append({
+                "lead_id": item.get("lead_id") or item.get("domain") or url,
+                "normalized_name": item.get("company") or domain_from_url(url) or url,
+                "company_domain": item.get("domain") or domain_from_url(url),
+                "lead_type": "inferred_opportunity",
+                "country": region or item.get("country"),
+                "city": item.get("city"),
+                "industry": item.get("industry"),
+                "status": "new",
+                "description": item.get("opportunity_description"),
+                "evidence": {
+                    "source_name": item.get("source_name") or url.split("/")[2],
+                    "source_url": url,
+                    "evidence_text": item.get("observation") or item.get("opportunity_description") or "",
+                    "verification_status": "pending",
+                },
+                "contact": {
+                    "contact_type": item.get("contact_type") or "unknown",
+                    "contact_value": item.get("contact") or "",
+                },
+            })
+        return await self._finish(normalized, active_profile, max_results, enrich)
+
+    async def search(
+        self,
+        mode: str,
+        query: str,
+        region: str | None = None,
+        profile: dict[str, Any] | None = None,
+        max_results: int = 10,
+        enrich: bool = True,
+    ) -> list[dict[str, Any]]:
+        if mode == "opportunity":
+            return await self.search_opportunity(profile or {}, region, max_results, enrich)
+        return await self.search_active_demand(query, region, None, max_results, profile, enrich)
+
+
+def build_search_service(
+    sources: list[SourceAdapter] | None = None,
+    client=None,
+    profile: dict[str, Any] | None = None,
+) -> SearchService:
+    return SearchService(
+        sources=sources,
+        enricher=PageEnricher(limit=settings.enrichment_limit),
+        profile=profile,
+    )

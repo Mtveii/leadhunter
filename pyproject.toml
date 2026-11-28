@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "leadhunter"
+version = "0.1.0"
+description = "Telegram bot for B2B lead generation from real public sources"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "python-dotenv",
+    "aiogram>=3.4.0",
+    "sqlalchemy>=2.0.0",
+    "alembic",
+    "psycopg2-binary",
+    "redis",
+    "httpx",
+    "pydantic",
+    "pydantic-settings",
+    "openpyxl",
+    "python-dateutil",
+    "lxml",
+    "beautifulsoup4",
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+    "pyyaml",
+]
+
+[tool.ruff]
+line-length = 120
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
