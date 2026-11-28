@@ -49,6 +49,8 @@ Docker: `docker-compose up --build`, миграции: `docker-compose run migra
 
 ## Тесты
 
+77 тестов: источники (включая opportunity-режимы и ключевые API), поисковый конвейер, экспорт, БД, все хендлеры бота, FSM, клавиатуры, middleware, фильтры, CLI, обогащение и AI-заглушки.
+
 ```bash
 .venv/bin/python -m pytest -q
 ruff check app tests
