@@ -7,6 +7,8 @@ from urllib.parse import unquote, urljoin
 import httpx
 from bs4 import BeautifulSoup
 
+from app.core.utils import is_public_http_url
+
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
@@ -66,6 +68,8 @@ class PageEnricher:
         self.limit = limit
 
     async def fetch(self, url: str) -> httpx.Response | None:
+        if not is_public_http_url(url):
+            return None
         headers = {"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml"}
         try:
             if self._client is not None:

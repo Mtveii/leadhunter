@@ -2,6 +2,7 @@ from typing import Any
 
 import httpx
 
+from app.core.utils import is_public_http_url
 from app.enrichment.page_enricher import extract_page_facts
 
 
@@ -24,6 +25,9 @@ class WebsiteChecker:
             "page_title": None,
             "page_description": None,
         }
+        if not is_public_http_url(url):
+            result["errors_found"].append("unsupported or private URL")
+            return result
         try:
             headers = {"User-Agent": "Mozilla/5.0 (compatible; LeadHunter/1.0)"}
             if self._client is not None:

@@ -1,5 +1,6 @@
 import hashlib
 import html as html_module
+import ipaddress
 import re
 from typing import Any
 from urllib.parse import unquote, urlparse, urlunparse
@@ -10,14 +11,14 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 
 
-def strip_html(value: str | None) -> str:
+def strip_html(value: Any) -> str:
     if not value:
         return ""
-    text = BeautifulSoup(value, "html.parser").get_text(" ", strip=True)
+    text = BeautifulSoup(str(value), "html.parser").get_text(" ", strip=True)
     return _WS_RE.sub(" ", html_module.unescape(text)).strip()
 
 
-def clean_text(value: str | None, limit: int = 2000) -> str:
+def clean_text(value: Any, limit: int = 2000) -> str:
     return strip_html(value)[:limit]
 
 
@@ -36,6 +37,20 @@ def normalize_url(url: str | None) -> str:
         parsed = urlparse(url)
     path = parsed.path.rstrip("/")
     return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), path, "", "", ""))
+
+
+def is_public_http_url(url: str | None) -> bool:
+    parsed = urlparse(normalize_url(url))
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host == "localhost" or host.endswith((".localhost", ".local")):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return not (address.is_private or address.is_loopback or address.is_link_local or address.is_multicast or address.is_reserved)
 
 
 def domain_from_url(url: str | None) -> str | None:

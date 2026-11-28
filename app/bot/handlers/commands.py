@@ -1,7 +1,7 @@
 import html
 
 from aiogram import Router, types
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command
 
 from app.bot.handlers.callbacks import saved_to_dict
 from app.bot.keyboards.inline import main_menu
@@ -12,25 +12,17 @@ from app.services.export_service import ExportService
 router = Router()
 
 
-@router.message(CommandStart())
-async def cmd_start(message: types.Message):
-    text = (
-        "👋 Привет! Я <b>LeadHunter</b>.\n"
-        "Ищу реальных клиентов по публичным источникам: заказы, вакансии и компании с сигналами.\n"
-        "Каждый результат содержит ссылку-доказательство — я не придумываю контакты.\n\n"
-        "Нажми «Новый поиск» или отправь /search."
-    )
-    await message.answer(text, reply_markup=main_menu())
-
-
 @router.message(Command("help"))
 async def cmd_help(message: types.Message):
     await message.answer(
         "📋 Команды:\n"
+        "/start — панель приветствия и меню\n"
+        "/menu — показать панель управления\n"
         "/search — новый поиск\n"
         "/leads — сохранённые лиды\n"
         "/export — экспорт в CSV/XLSX\n"
         "/settings — услуги для поиска компаний\n"
+        "/status — статус и статистика\n"
         "/plan — тарифы\n"
         "/help — справка\n\n"
         "Также можно написать слово «поиск»."

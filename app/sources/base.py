@@ -1,7 +1,12 @@
+import asyncio
+import time
 from abc import ABC, abstractmethod
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
+
+from app.core.config import settings
 
 
 class SourceAdapter(ABC):
@@ -22,6 +27,12 @@ class HttpSourceAdapter(SourceAdapter):
     def __init__(self, client: httpx.AsyncClient | None = None, timeout: float = 20.0):
         self._client = client
         self._timeout = timeout
+        self._cache: dict[tuple[str, tuple[tuple[str, str], ...]], tuple[float, int, str]] = {}
+        self._last_request: dict[str, float] = {}
+
+    @staticmethod
+    def _cache_key(url: str, params: dict[str, Any] | None) -> tuple[str, tuple[tuple[str, str], ...]]:
+        return url, tuple(sorted((str(key), str(value)) for key, value in (params or {}).items()))
 
     async def _get(
         self,
@@ -29,6 +40,19 @@ class HttpSourceAdapter(SourceAdapter):
         params: dict[str, Any] | None = None,
         extra_headers: dict[str, str] | None = None,
     ) -> httpx.Response:
+        key = self._cache_key(url, params)
+        now = time.monotonic()
+        if settings.enable_http_cache and key in self._cache:
+            expires, status, text = self._cache[key]
+            if expires > now:
+                request = httpx.Request("GET", url, params=params)
+                return httpx.Response(status, text=text, request=request)
+        if settings.enable_rate_limit and self._client is None:
+            host = urlparse(url).hostname or url
+            elapsed = now - self._last_request.get(host, 0.0)
+            delay = settings.rate_limit_interval - elapsed
+            if delay > 0:
+                await asyncio.sleep(delay)
         headers = {"User-Agent": self.user_agent, "Accept": "*/*"}
         if extra_headers:
             headers.update(extra_headers)
@@ -38,6 +62,12 @@ class HttpSourceAdapter(SourceAdapter):
             async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=True, headers=headers) as client:
                 response = await client.get(url, params=params)
         response.raise_for_status()
+        if settings.enable_http_cache:
+            self._cache[key] = (
+                time.monotonic() + settings.http_cache_ttl,
+                response.status_code,
+                response.text,
+            )
         return response
 
     async def _get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:

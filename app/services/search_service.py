@@ -4,7 +4,10 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.utils import domain_from_url, normalize_url
+from app.enrichment.employer_enricher import EmployerEnricher
 from app.enrichment.page_enricher import PageEnricher
+from app.services.query_expander import expand_query
+from app.services.rerank_service import RelevanceReranker
 from app.services.scoring_service import ScoringService
 from app.sources.base import SourceAdapter
 
@@ -18,9 +21,11 @@ class SearchService:
         enricher: PageEnricher | None = None,
         scorer: ScoringService | None = None,
         profile: dict[str, Any] | None = None,
+        employer_enricher=None,
     ):
         self.sources = sources or []
         self.enricher = enricher
+        self.employer_enricher = employer_enricher
         self.scorer = scorer or ScoringService()
         self.profile = profile or {}
 
@@ -75,15 +80,21 @@ class SearchService:
         profile: dict[str, Any],
         max_results: int,
         enrich: bool,
+        query: str | None = None,
     ) -> list[dict[str, Any]]:
         unique = self._dedupe(items)[: max(max_results * 3, max_results)]
         if enrich and self.enricher:
             unique = await self.enricher.enrich_leads(unique)
+        if enrich and settings.enable_employer_enrichment and self.employer_enricher:
+            unique = await self.employer_enricher.enrich_leads(unique)
         for lead in unique:
             lead["score"] = self.scorer.calculate(lead, profile)
             lead["lead_score"] = lead["score"]["total_score"]
             lead["confidence"] = lead["score"]["confidence"]
-        unique.sort(key=lambda lead: lead["lead_score"], reverse=True)
+        if settings.enable_relevance_filter:
+            unique = RelevanceReranker().apply(unique, query or "", profile)
+        else:
+            unique.sort(key=lambda lead: lead["lead_score"], reverse=True)
         return unique[:max_results]
 
     async def search_active_demand(
@@ -100,7 +111,10 @@ class SearchService:
             active_profile.update(profile)
         if budget_min:
             active_profile["minimum_budget"] = budget_min
-        items = await self._collect("active", query, region, max_results)
+        variants = expand_query(query, settings.query_variants) if settings.enable_query_expansion else [query]
+        items: list[dict[str, Any]] = []
+        for variant in variants:
+            items.extend(await self._collect("active", variant, region, max_results))
         normalized = []
         for item in items:
             url = normalize_url(item.get("url"))
@@ -130,7 +144,7 @@ class SearchService:
                     "source_url": url,
                 },
             })
-        return await self._finish(normalized, active_profile, max_results, enrich)
+        return await self._finish(normalized, active_profile, max_results, enrich, query=query)
 
     async def search_opportunity(
         self,
@@ -141,7 +155,16 @@ class SearchService:
     ) -> list[dict[str, Any]]:
         active_profile = dict(self.profile)
         active_profile.update(profile or {})
-        items = await self._collect("opportunity", active_profile, region, max_results)
+        profiles = [active_profile]
+        if settings.enable_query_expansion:
+            base_query = " ".join(active_profile.get("services") or [])
+            for variant in expand_query(base_query, settings.query_variants)[1:]:
+                variant_profile = dict(active_profile)
+                variant_profile["services"] = [variant]
+                profiles.append(variant_profile)
+        items: list[dict[str, Any]] = []
+        for current_profile in profiles:
+            items.extend(await self._collect("opportunity", current_profile, region, max_results))
         normalized = []
         for item in items:
             url = normalize_url(item.get("url"))
@@ -168,7 +191,7 @@ class SearchService:
                     "contact_value": item.get("contact") or "",
                 },
             })
-        return await self._finish(normalized, active_profile, max_results, enrich)
+        return await self._finish(normalized, active_profile, max_results, enrich, query=" ".join(active_profile.get("services") or []))
 
     async def search(
         self,
@@ -189,8 +212,10 @@ def build_search_service(
     client=None,
     profile: dict[str, Any] | None = None,
 ) -> SearchService:
+    page_enricher = PageEnricher(limit=settings.enrichment_limit)
     return SearchService(
         sources=sources,
-        enricher=PageEnricher(limit=settings.enrichment_limit),
+        enricher=page_enricher,
+        employer_enricher=EmployerEnricher(fetcher=page_enricher, limit=settings.employer_enrichment_limit),
         profile=profile,
     )

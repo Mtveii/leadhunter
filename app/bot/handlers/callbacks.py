@@ -8,8 +8,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from app.bot.keyboards.inline import export_menu, leads_nav, main_menu
-from app.database.models import SearchJob
-from app.database.repositories.lead_repo import LeadRepository, UserRepository
+from app.bot.services.status import get_status_text
+from app.core.config import settings
+from app.database.repositories.lead_repo import LeadRepository
 from app.database.session import SessionLocal
 from app.services.export_service import ExportService
 
@@ -104,18 +105,19 @@ async def leads_page(cb: types.CallbackQuery):
 @router.callback_query(F.data == "stats")
 async def stats(cb: types.CallbackQuery):
     await cb.answer()
-    telegram_id = str(cb.from_user.id)
-    db = SessionLocal()
-    try:
-        repo = LeadRepository(db)
-        count = repo.count_saved(telegram_id)
-        user_repo = UserRepository(db)
-        user = user_repo.get_by_telegram_id(telegram_id)
-        searches = db.query(SearchJob).filter(SearchJob.user_id == user.id).count() if user else 0
-    finally:
-        db.close()
+    await cb.message.edit_text(get_status_text(), reply_markup=main_menu())
+
+
+@router.callback_query(F.data == "scheduler_info")
+async def scheduler_info(cb: types.CallbackQuery):
+    await cb.answer()
     await cb.message.edit_text(
-        f"📊 Статистика:\nЛидов сохранено: {count}\nПоисков выполнено: {searches}",
+        "🕒 <b>Автопоиск</b>\n"
+        f"Интервал: <b>{settings.scheduler_interval}</b> сек.\n\n"
+        "Однократный запуск:\n"
+        '<code>python -m app.scheduler_cli -q "python developer" --once</code>\n\n'
+        "Непрерывный режим: убери <code>--once</code>. Новые лиды сохраняются в БД без повторов "
+        "и присылаются дайджестом, если заданы TELEGRAM_BOT_TOKEN и SCHEDULER_CHAT_ID.",
         reply_markup=main_menu(),
     )
 

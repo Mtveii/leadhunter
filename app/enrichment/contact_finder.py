@@ -2,7 +2,7 @@ from typing import Any
 
 import httpx
 
-from app.core.utils import normalize_url
+from app.core.utils import is_public_http_url, normalize_url
 from app.enrichment.page_enricher import extract_contacts
 
 
@@ -24,7 +24,7 @@ class ContactFinder:
         if not domain:
             return result
         page_url = normalize_url(domain if domain.startswith("http") else f"https://{domain}")
-        if not page_url:
+        if not page_url or not is_public_http_url(page_url):
             return result
         try:
             headers = {"User-Agent": "Mozilla/5.0 (compatible; LeadHunter/1.0)"}

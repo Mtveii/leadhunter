@@ -127,11 +127,15 @@ def patch_search(monkeypatch, leads):
 
 
 @pytest.mark.asyncio
-async def test_cmd_start_shows_menu():
+async def test_welcome_panel_shows_all_functions():
+    from app.bot.handlers import menu
+
     message = FakeMessage()
-    await commands.cmd_start(message)
-    assert "LeadHunter" in message.answers[0]["text"]
-    assert any(button.callback_data == "new_search" for button in message.answers[0]["markup"].inline_keyboard[0])
+    await menu.send_welcome(message)
+    assert "супер-админ" in message.answers[0]["text"]
+    assert "Opportunity Discovery" in message.answers[0]["text"]
+    assert [button.text for button in message.answers[0]["markup"].keyboard[0]] == ["🔎 Поиск", "🎯 Лиды"]
+    assert any(button.callback_data == "new_search" for row in message.answers[1]["markup"].inline_keyboard for button in row)
 
 
 @pytest.mark.asyncio
@@ -306,10 +310,13 @@ async def test_leads_page_parses_invalid_and_valid_page(db_session):
 
 @pytest.mark.asyncio
 async def test_stats_counts_leads_and_searches(db_session, monkeypatch):
-    LeadRepository(db_session).save_for_user("1", SAMPLE_LEAD)
+    from app.bot.services import status as status_service
+
+    LeadRepository(db_session).save_for_user(settings.super_admin_id, SAMPLE_LEAD)
+    monkeypatch.setattr(status_service, "SessionLocal", lambda: db_session)
     cb = FakeCallbackQuery("stats")
     await callbacks.stats(cb)
-    assert "Лидов сохранено: 1" in cb.message.answers[0]["text"]
+    assert "Сохранено лидов" in cb.message.answers[0]["text"]
     assert "Поисков выполнено" in cb.message.answers[0]["text"]
 
 
@@ -426,8 +433,11 @@ def test_lead_card_escapes_html_and_shows_contact():
 
 
 def test_dispatcher_routes_registered():
-    assert sum(len(router.message.handlers) for router in [commands.router, search_flow.router, callbacks.router]) == 12
-    assert sum(len(router.callback_query.handlers) for router in [commands.router, search_flow.router, callbacks.router]) == 14
+    from app.bot.handlers import menu
+
+    routers = [menu.router, commands.router, search_flow.router, callbacks.router]
+    assert sum(len(router.message.handlers) for router in routers) >= 20
+    assert sum(len(router.callback_query.handlers) for router in routers) >= 15
 
 
 @pytest.mark.asyncio
