@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     enable_query_expansion: bool = Field(default=True, alias="ENABLE_QUERY_EXPANSION")
     query_variants: int = Field(default=3, alias="QUERY_VARIANTS")
     enable_relevance_filter: bool = Field(default=True, alias="ENABLE_RELEVANCE_FILTER")
+    relevance_min_score: float = Field(default=0.0, alias="RELEVANCE_MIN_SCORE")
     enable_employer_enrichment: bool = Field(default=True, alias="ENABLE_EMPLOYER_ENRICHMENT")
     employer_enrichment_limit: int = Field(default=3, alias="EMPLOYER_ENRICHMENT_LIMIT")
     enable_http_cache: bool = Field(default=True, alias="ENABLE_HTTP_CACHE")

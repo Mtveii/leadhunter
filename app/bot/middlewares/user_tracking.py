@@ -7,12 +7,12 @@ from app.database.session import SessionLocal
 
 class UserTrackingMiddleware(BaseMiddleware):
     async def __call__(self, handler, event: Update, data: dict):
-        source = (
-            getattr(event, "callback_query", None)
-            or getattr(event, "message", None)
-            or getattr(event, "edited_message", None)
-            or event
-        )
+        if getattr(event, "callback_query", None):
+            source = event.callback_query
+        elif hasattr(event, "from_user"):
+            source = event
+        else:
+            source = getattr(event, "message", None) or getattr(event, "edited_message", None)
         user = getattr(source, "from_user", None)
         if user:
             db = SessionLocal()

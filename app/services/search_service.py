@@ -92,7 +92,7 @@ class SearchService:
             lead["lead_score"] = lead["score"]["total_score"]
             lead["confidence"] = lead["score"]["confidence"]
         if settings.enable_relevance_filter:
-            unique = RelevanceReranker().apply(unique, query or "", profile)
+            unique = RelevanceReranker(min_relevance=settings.relevance_min_score).apply(unique, query or "", profile)
         else:
             unique.sort(key=lambda lead: lead["lead_score"], reverse=True)
         return unique[:max_results]

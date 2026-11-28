@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.env
+.env.*
+leads_output
+*.db
+*.sqlite
+README.md
+FINAL_REPORT.md
+tests

@@ -40,6 +40,23 @@ def test_budget_respects_profile_minimum():
     assert high["component_scores"]["budget_client_match"] == 2
 
 
+def test_explanation_is_human_readable():
+    lead = {
+        "lead_type": "explicit_demand",
+        "description": "Need python developer",
+        "budget": "500 USD",
+        "evidence": {"published_at": (datetime.now(UTC) - timedelta(days=2)).isoformat()},
+        "contact": {"contact_value": "hello@acme.test"},
+    }
+    result = ScoringService().calculate(lead, profile={"services": ["python"]})
+    explanation = result["explanation"]
+    assert "опубликованный заказ" in explanation
+    assert "совпадение с услугами" in explanation
+    assert "свежая публикация" in explanation
+    assert "публичный контакт" in explanation
+    assert explanation.startswith("• ")
+
+
 def test_no_fabricated_contact_is_not_scored():
     service = ScoringService()
     lead = {"lead_type": "explicit_demand", "contact": {"contact_value": "unknown"}}

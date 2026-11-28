@@ -10,6 +10,7 @@ from app.bot.keyboards.inline import results_menu, search_modes, skip_region
 from app.core.config import settings
 from app.database.repositories.lead_repo import LeadRepository, UserRepository
 from app.database.session import SessionLocal
+from app.services.presets import get_preset, preset_caption, presets_keyboard
 from app.services.search_service import build_search_service
 from app.sources.registry import build_default_sources
 
@@ -20,6 +21,10 @@ class SearchStates(StatesGroup):
     waiting_query = State()
     waiting_services = State()
     waiting_region = State()
+
+
+async def show_presets(target: types.Message) -> None:
+    await target.answer(preset_caption(), reply_markup=presets_keyboard())
 
 
 async def show_search_modes(target: types.Message) -> None:
@@ -33,17 +38,38 @@ async def show_search_modes(target: types.Message) -> None:
 @router.message(F.text.contains("поиск"), StateFilter(None))
 async def search_start(message: types.Message, state: FSMContext):
     await state.clear()
-    await show_search_modes(message)
+    await show_presets(message)
 
 
 @router.callback_query(F.data == "new_search")
 async def new_search(cb: types.CallbackQuery, state: FSMContext):
     await state.clear()
     await cb.answer()
-    await cb.message.edit_text(
-        "🔎 Выбери режим поиска:",
-        reply_markup=search_modes(),
+    await cb.message.edit_text(preset_caption(), reply_markup=presets_keyboard())
+
+
+@router.callback_query(F.data.startswith("preset:"))
+async def preset_search(cb: types.CallbackQuery, state: FSMContext):
+    preset = get_preset(cb.data.split(":", 1)[1])
+    if not preset:
+        await cb.answer("Неизвестный пресет", show_alert=True)
+        return
+    await cb.answer()
+    await state.clear()
+    await state.update_data(
+        mode=preset["mode"],
+        query=preset["query"],
+        services=preset["services"],
+        source_names=preset.get("sources"),
     )
+    await perform_search(cb.message, state, settings.default_region or None)
+
+
+@router.callback_query(F.data == "preset_custom")
+async def preset_custom(cb: types.CallbackQuery, state: FSMContext):
+    await cb.answer()
+    await state.clear()
+    await cb.message.edit_text("Выбери режим поиска:", reply_markup=search_modes())
 
 
 @router.callback_query(F.data == "mode_active")
@@ -106,8 +132,15 @@ def lead_card(lead: dict[str, Any]) -> str:
     text = (
         f"<b>{name}</b>\n"
         f"Оценка: {score} ({confidence}) · {html.escape(str(lead.get('lead_type') or ''))}\n"
-        f"Источник: <a href=\"{url}\">{html.escape(str(evidence.get('source_name') or 'ссылка'))}</a>"
     )
+    relevance_label = lead.get("relevance_label")
+    if relevance_label:
+        text += f"Релевантность: {html.escape(str(relevance_label))}\n"
+    text += f"Источник: <a href=\"{url}\">{html.escape(str(evidence.get('source_name') or 'ссылка'))}</a>"
+    explanation = str((lead.get("score") or {}).get("explanation") or "")
+    if explanation:
+        short = " ".join(line.strip("• ") for line in explanation.splitlines()[:3])
+        text += f"\nПочему: {html.escape(short[:200])}"
     snippet = str(evidence.get("evidence_text") or "").strip()
     if snippet:
         text += f"\n{html.escape(snippet[:220])}"
@@ -124,12 +157,16 @@ async def perform_search(target: types.Message, state: FSMContext, region: str |
     services = data.get("services") or [
         item.strip() for item in settings.default_services.split(",") if item.strip()
     ]
+    source_names = data.get("source_names")
     profile = {"services": services}
     telegram_id = str(target.from_user.id if target.from_user else target.chat.id)
     await state.clear()
     await target.answer(f"🔎 Ищу по публичным источникам: {html.escape(query[:120])} ...")
 
-    service = build_search_service(sources=build_default_sources(), profile=profile)
+    sources = build_default_sources()
+    if source_names:
+        sources = [source for source in sources if source.name in source_names]
+    service = build_search_service(sources=sources, profile=profile)
     leads = await service.search(
         mode=mode,
         query=query,

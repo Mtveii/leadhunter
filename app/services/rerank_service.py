@@ -3,8 +3,18 @@ from typing import Any
 
 
 class RelevanceReranker:
-    def __init__(self, min_relevance: float = 0.2):
+    def __init__(self, min_relevance: float = 0.0):
         self.min_relevance = min_relevance
+
+    @staticmethod
+    def label(score: float) -> str:
+        if score >= 0.7:
+            return "сильное совпадение"
+        if score >= 0.4:
+            return "среднее совпадение"
+        if score > 0:
+            return "слабое совпадение"
+        return "без явного совпадения"
 
     @staticmethod
     def _tokens(query: str | None, profile: dict[str, Any] | None) -> list[str]:
@@ -47,11 +57,9 @@ class RelevanceReranker:
         tokens = self._tokens(query, profile)
         for lead in leads:
             lead["relevance"] = round(self.score(lead, query, profile), 3)
+            lead["relevance_label"] = self.label(lead["relevance"])
         if not tokens:
             return leads
-        filtered = [
-            lead for lead in leads
-            if lead["relevance"] >= self.min_relevance or (lead.get("evidence") or {}).get("verification_status") == "verified"
-        ]
+        filtered = [lead for lead in leads if lead["relevance"] >= self.min_relevance]
         filtered.sort(key=lambda lead: (lead["relevance"], lead.get("lead_score", 0)), reverse=True)
         return filtered

@@ -38,6 +38,8 @@ async def test_admin_middleware_allows_only_super_admin(monkeypatch):
 
     cb_update = FakeUpdate(callback_query=FakeCallbackQuery("stats", user_id=5149883442))
     assert await middleware(handler, cb_update, {}) == "ok"
+    assert await middleware(handler, FakeCallbackQuery("stats", user_id=5149883442), {}) == "ok"
+    assert await middleware(handler, FakeCallbackQuery("stats", user_id=999), {}) is None
     assert await middleware(handler, FakeMessage(user_id=5149883442), {}) == "ok"
     assert await middleware(handler, FakeMessage(user_id=999), {}) is None
     no_user = FakeUpdate(message=FakeMessage())
@@ -64,6 +66,29 @@ def test_panels_include_sources_and_admin():
     assert "Сохранено лидов" in status and ">3<" in status
     assert "Поисков выполнено" in status and ">7<" in status
     assert "3600" in status
+
+
+@pytest.mark.asyncio
+async def test_presets_trigger_one_click_search(monkeypatch):
+    from app.services.presets import get_preset, presets_keyboard
+
+    keyboard = [button.callback_data for row in presets_keyboard().inline_keyboard for button in row]
+    assert keyboard == ["preset:dev", "preset:marketing", "preset:tenders", "preset:companies", "preset_custom"]
+    assert get_preset("tenders")["sources"] == ["openprocurement"]
+
+    calls = []
+
+    async def fake_perform(target, state, region):
+        calls.append((target, region, await state.get_data()))
+
+    monkeypatch.setattr(search_flow, "perform_search", fake_perform)
+    context = make_context()
+    cb = FakeCallbackQuery("preset:tenders")
+    await search_flow.preset_search(cb, context)
+    assert cb.answered
+    assert calls[0][1] == (settings.default_region or None)
+    assert calls[0][2]["source_names"] == ["openprocurement"]
+    assert await context.get_state() is None
 
 
 def test_reply_and_inline_menus_cover_all_functions():
@@ -96,7 +121,7 @@ async def test_menu_buttons_call_expected_handlers(monkeypatch):
     async def fake_plan(message):
         calls.append("plan")
 
-    monkeypatch.setattr(search_flow, "show_search_modes", fake_search)
+    monkeypatch.setattr(search_flow, "show_presets", fake_search)
     monkeypatch.setattr(commands, "cmd_leads", fake_leads)
     monkeypatch.setattr(commands, "cmd_export", fake_export)
     monkeypatch.setattr(callbacks, "settings_command", fake_settings)

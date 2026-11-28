@@ -1,53 +1,28 @@
-version: '3.9'
-
 services:
   bot:
     build: .
+    image: leadhunter:latest
     container_name: leadhunter_bot
-    depends_on:
-      - postgres
-      - redis
     env_file:
       - .env
+      - .env.container
     volumes:
-      - .:/app
+      - leadhunter_data:/app/data
     restart: unless-stopped
-    command: python -m app.bot.main
+    stop_grace_period: 10s
 
-  postgres:
-    image: postgres:16-alpine
-    container_name: leadhunter_postgres
-    environment:
-      POSTGRES_USER: leadhunter
-      POSTGRES_PASSWORD: leadhunter
-      POSTGRES_DB: leadhunter
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    restart: unless-stopped
-
-  redis:
-    image: redis:7-alpine
-    container_name: leadhunter_redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    restart: unless-stopped
-
-  migrations:
+  scheduler:
     build: .
-    container_name: leadhunter_migrations
-    depends_on:
-      - postgres
+    image: leadhunter:latest
+    container_name: leadhunter_scheduler
+    profiles: ["scheduler"]
     env_file:
       - .env
+      - .env.container
     volumes:
-      - .:/app
-    command: alembic upgrade head
-    restart: on-failure
+      - leadhunter_data:/app/data
+    command: ["python", "-m", "app.scheduler_cli", "-q", "python developer", "--interval", "3600"]
+    restart: unless-stopped
 
 volumes:
-  postgres_data:
-  redis_data:
+  leadhunter_data:

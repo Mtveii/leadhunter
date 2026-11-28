@@ -32,7 +32,7 @@ async def menu_status(message: types.Message):
 
 @router.message(F.text == "🔎 Поиск")
 async def menu_search(message: types.Message):
-    await search_flow.show_search_modes(message)
+    await search_flow.show_presets(message)
 
 
 @router.message(F.text == "🎯 Лиды")

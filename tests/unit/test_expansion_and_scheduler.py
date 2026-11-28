@@ -78,8 +78,12 @@ def test_relevance_reranker_filters_and_sorts():
         "evidence": {"evidence_text": "Selling things", "verification_status": "pending"},
     }
     result = RelevanceReranker().apply([irrelevant, relevant], query="python")
+    assert len(result) == 2
     assert result[0] is relevant
-    assert all(lead["relevance"] is not None for lead in result)
+    assert result[0]["relevance_label"] == "сильное совпадение"
+    assert result[1]["relevance_label"] == "слабое совпадение"
+    strict = RelevanceReranker(min_relevance=0.5).apply([irrelevant, relevant], query="python")
+    assert strict == [relevant]
 
 
 def test_ssrf_protection():

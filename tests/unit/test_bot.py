@@ -173,13 +173,15 @@ async def test_cmd_export_sends_csv(db_session):
 
 
 @pytest.mark.asyncio
-async def test_search_start_shows_modes_and_clears_state():
+async def test_search_start_shows_presets_and_clears_state():
     context = make_context()
     await context.set_state(SearchStates.waiting_query)
     message = FakeMessage(text="/search")
     await search_flow.search_start(message, context)
     assert await context.get_state() is None
-    assert any(button.callback_data == "mode_active" for row in message.answers[0]["markup"].inline_keyboard for button in row)
+    data = [button.callback_data for row in message.answers[0]["markup"].inline_keyboard for button in row]
+    assert "preset:dev" in data
+    assert "preset_custom" in data
 
 
 @pytest.mark.asyncio
@@ -190,7 +192,7 @@ async def test_new_search_callback_edits_menu():
     await search_flow.new_search(cb, context)
     assert cb.answered
     assert await context.get_state() is None
-    assert "Выбери режим" in cb.message.answers[0]["text"]
+    assert "Выбери готовый поиск" in cb.message.answers[0]["text"]
 
 
 @pytest.mark.asyncio
