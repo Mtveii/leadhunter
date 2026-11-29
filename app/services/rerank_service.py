@@ -1,6 +1,16 @@
 import re
 from typing import Any
 
+TOKEN_SYNONYMS = {
+    "telegram": ("telegram", "телеграм", "tg"),
+    "bot": ("bot", "бот", "robot", "робот"),
+    "site": ("site", "сайт", "website", "веб"),
+    "website": ("website", "сайт", "site", "веб"),
+    "developer": ("developer", "разработчик", "engineer", "инженер"),
+    "designer": ("designer", "дизайнер"),
+    "automation": ("automation", "автоматизация"),
+}
+
 
 class RelevanceReranker:
     def __init__(self, min_relevance: float = 0.0):
@@ -25,14 +35,19 @@ class RelevanceReranker:
         tokens: list[str] = []
         for part in parts:
             for token in re.findall(r"[\w-]+", part.lower()):
-                if len(token) > 3 and token not in tokens:
+                if len(token) > 2 and token not in tokens:
                     tokens.append(token)
         return tokens
+
+    @staticmethod
+    def _matches(token: str, text: str) -> bool:
+        variants = TOKEN_SYNONYMS.get(token, (token,))
+        return any(re.search(rf"\b{re.escape(variant)}\b", text) for variant in variants)
 
     def score(self, lead: dict[str, Any], query: str | None = None, profile: dict[str, Any] | None = None) -> float:
         tokens = self._tokens(query, profile)
         if not tokens:
-            return 0.5
+            return 0.0
         evidence = lead.get("evidence") or {}
         text = " ".join(str(part) for part in (
             lead.get("normalized_name"),
@@ -40,13 +55,16 @@ class RelevanceReranker:
             evidence.get("evidence_text"),
             lead.get("industry"),
         ) if part).lower()
-        matched = sum(1 for token in tokens if re.search(rf"\b{re.escape(token)}\b", text))
+        matched = sum(1 for token in tokens if self._matches(token, text))
         result = matched / len(tokens)
-        if lead.get("lead_type") == "explicit_demand":
-            result += 0.1
-        if evidence.get("verification_status") == "verified":
-            result += 0.05
-        return min(1.0, result)
+        if matched:
+            if lead.get("lead_type") == "explicit_demand":
+                result += 0.1
+            if evidence.get("verification_status") == "verified":
+                result += 0.05
+        if lead.get("intent") == "offer":
+            result *= 0.5
+        return min(1.0, round(result, 3))
 
     def apply(
         self,

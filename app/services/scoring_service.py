@@ -3,6 +3,7 @@ from typing import Any, ClassVar
 
 from dateutil import parser as date_parser
 
+from app.core.config import settings
 from app.core.utils import parse_budget
 
 
@@ -44,45 +45,68 @@ class ScoringService:
             return 5.0
         return 0.0
 
+    def _decay(self, days: int | None) -> float:
+        if days is None:
+            return 1.0
+        if days > settings.signal_expire_days:
+            return 0.5
+        if days > settings.signal_decay_days:
+            return 0.75
+        return 1.0
+
     def calculate(self, lead: dict, profile: dict | None = None) -> dict[str, Any]:
         scores: dict[str, float] = {}
         reasons: list[str] = []
         lead_type = lead.get("lead_type", "unverified")
-        scores["signal_strength"] = {
-            "explicit_demand": 30,
-            "active_project": 25,
-            "inferred_opportunity": 15,
-        }.get(lead_type, 5)
-        signal_reasons = {
-            "explicit_demand": "опубликованный заказ или вакансия",
-            "active_project": "активный проект",
-            "inferred_opportunity": "наблюдаемый сигнал у компании",
-        }
-        reasons.append(
-            f"+{int(scores['signal_strength'])} — {signal_reasons.get(lead_type, 'тип лида не подтверждён')}"
-        )
+        intent = lead.get("intent") or "neutral"
 
-        services = (profile or {}).get("services") or []
+        if intent == "offer":
+            scores["signal_strength"] = 0
+            reasons.append("+0 — автор предлагает услуги, а не ищет исполнителя")
+        else:
+            scores["signal_strength"] = {
+                "explicit_demand": 30,
+                "active_project": 25,
+                "inferred_opportunity": 15,
+            }.get(lead_type, 0)
+            signal_reasons = {
+                "explicit_demand": "опубликованный заказ или вакансия",
+                "active_project": "активный проект",
+                "inferred_opportunity": "наблюдаемый сигнал у компании",
+            }
+            reasons.append(
+                f"+{int(scores['signal_strength'])} — {signal_reasons.get(lead_type, 'тип лида не подтверждён')}"
+            )
+            if intent == "buying":
+                reasons.append("признак спроса в тексте источника")
+
         evidence = lead.get("evidence") or {}
+        services = (profile or {}).get("services") or []
+        excluded = [str(term).lower() for term in (profile or {}).get("excluded_terms") or []]
         description = " ".join(
             str(part) for part in (
+                lead.get("normalized_name"),
                 lead.get("description"),
                 evidence.get("evidence_text"),
-                lead.get("category"),
+                lead.get("industry"),
                 evidence.get("source_name"),
             ) if part
         ).lower()
         tokens = [token.lower() for service in services for token in str(service).split() if len(token) > 3]
         matched = [token for token in tokens if token in description]
-        if matched:
+        excluded_hit = [term for term in excluded if term and term in description]
+        if excluded_hit:
+            scores["service_match"] = 0
+            reasons.append(f"-0 — исключённые термины: {', '.join(excluded_hit[:3])}")
+        elif matched:
             scores["service_match"] = 25 if len(matched) >= max(1, len(tokens) // 2) else 15
             reasons.append(f"+{int(scores['service_match'])} — совпадение с услугами: {', '.join(matched[:3])}")
         elif services:
             scores["service_match"] = 0
             reasons.append("+0 — услуги профиля не совпали с текстом источника")
         else:
-            scores["service_match"] = 10
-            reasons.append("+10 — профиль услуг не задан")
+            scores["service_match"] = 0
+            reasons.append("+0 — профиль услуг не задан")
 
         published_at = evidence.get("published_at") or lead.get("date")
         days = self._days_since(published_at)
@@ -118,7 +142,14 @@ class ScoringService:
             reasons.append("+0 — бюджет не указан")
 
         contact_value = str((lead.get("contact") or {}).get("contact_value") or "")
-        has_contact = contact_value and contact_value.lower() not in ("unknown", "none", "example.com")
+        profile_link = any(
+            marker in contact_value.lower() for marker in ("user?id=", "/user/", "/profile/")
+        )
+        has_contact = (
+            contact_value
+            and contact_value.lower() not in ("unknown", "none", "example.com")
+            and not profile_link
+        )
         scores["contact_available"] = 10 if has_contact else 0
         reasons.append(
             f"+10 — найден публичный контакт: {contact_value[:40]}" if has_contact
@@ -132,8 +163,8 @@ class ScoringService:
             except ValueError:
                 competition = None
         if competition is None:
-            scores["low_competition"] = 5
-            reasons.append("+5 — данных о конкуренции нет")
+            scores["low_competition"] = 0
+            reasons.append("+0 — данных о конкуренции нет")
         elif competition < 5:
             scores["low_competition"] = 5
             reasons.append("+5 — низкая конкуренция")
@@ -144,11 +175,21 @@ class ScoringService:
             scores["low_competition"] = 0
             reasons.append("+0 — высокая конкуренция")
 
-        total = min(100, sum(scores.values()))
-        confidence = "high" if total >= 70 else "medium" if total >= 40 else "low"
+        raw_total = min(100, sum(scores.values()))
+        decay = self._decay(days)
+        total = round(raw_total * decay, 1)
+        if decay < 1:
+            reasons.append(f"×{decay:g} — сигнал устарел ({days} дн.)")
+
+        verified = evidence.get("verification_status") == "verified"
+        quality = sum((verified, days is not None, scores["service_match"] >= 15, (lead.get("relevance") or 0) >= 0.4))
+        confidence = "high" if quality >= 4 else "medium" if quality >= 2 else "low"
         return {
             "total_score": total,
             "component_scores": scores,
             "confidence": confidence,
             "explanation": "\n".join(f"• {reason}" for reason in reasons),
+            "decay_factor": decay,
+            "intent": intent,
+            "raw_score": raw_total,
         }

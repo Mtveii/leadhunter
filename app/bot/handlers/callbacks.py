@@ -7,10 +7,10 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
-from app.bot.keyboards.inline import export_menu, leads_nav, main_menu
+from app.bot.keyboards.inline import export_menu, leads_nav, main_menu, saved_searches_keyboard
 from app.bot.services.status import get_status_text
 from app.core.config import settings
-from app.database.repositories.lead_repo import LeadRepository
+from app.database.repositories.lead_repo import LeadRepository, UserRepository
 from app.database.session import SessionLocal
 from app.services.export_service import ExportService
 
@@ -27,7 +27,7 @@ def saved_to_dict(saved) -> dict:
     lead = saved.lead
     evidence = lead.evidences[0] if lead.evidences else None
     contact = lead.contacts[0] if lead.contacts else None
-    score = lead.scores[0] if lead.scores else None
+    score = max(lead.scores, key=lambda item: item.id, default=None)
     return {
         "lead_id": lead.lead_id,
         "normalized_name": lead.normalized_name,
@@ -35,10 +35,13 @@ def saved_to_dict(saved) -> dict:
         "country": lead.country,
         "industry": lead.industry,
         "status": lead.status,
-        "next_action": lead.next_action if hasattr(lead, "next_action") else saved.next_action,
+        "next_action": saved.next_action,
         "description": saved.notes,
         "lead_score": score.total_score if score else 0,
         "confidence": score.confidence if score else "low",
+        "relevance": score.relevance if score else None,
+        "relevance_label": score.relevance_label if score else "",
+        "score_explanation": score.explanation if score else "",
         "evidence": {
             "source_name": evidence.source_name if evidence else "unknown",
             "source_url": evidence.source_url if evidence else "",
@@ -105,7 +108,22 @@ async def leads_page(cb: types.CallbackQuery):
 @router.callback_query(F.data == "stats")
 async def stats(cb: types.CallbackQuery):
     await cb.answer()
-    await cb.message.edit_text(get_status_text(), reply_markup=main_menu())
+    await cb.message.edit_text(get_status_text(str(cb.from_user.id)), reply_markup=main_menu())
+
+
+@router.callback_query(F.data == "profile_info")
+async def profile_info(cb: types.CallbackQuery):
+    await cb.answer()
+    db = SessionLocal()
+    try:
+        profile = LeadRepository(db).get_or_create_profile(str(cb.from_user.id))
+        services = ", ".join(profile.services or []) or "не заданы"
+    finally:
+        db.close()
+    await cb.message.edit_text(
+        f"⚙️ <b>Профиль</b>\nУслуги: {html.escape(services)}\nИзменить: /settings",
+        reply_markup=main_menu(),
+    )
 
 
 @router.callback_query(F.data == "scheduler_info")
@@ -120,6 +138,72 @@ async def scheduler_info(cb: types.CallbackQuery):
         "и присылаются дайджестом, если заданы TELEGRAM_BOT_TOKEN и SCHEDULER_CHAT_ID.",
         reply_markup=main_menu(),
     )
+
+
+@router.callback_query(F.data == "saved_searches")
+async def saved_searches(cb: types.CallbackQuery):
+    await cb.answer()
+    db = SessionLocal()
+    try:
+        repo = LeadRepository(db)
+        user = UserRepository(db).get_by_telegram_id(str(cb.from_user.id))
+        items = repo.list_saved_searches(user.id) if user else []
+    finally:
+        db.close()
+    if not items:
+        await cb.message.edit_text(
+            "Сохранённых поисков нет. Запусти /search, затем /subscribe <имя>.",
+            reply_markup=main_menu(),
+        )
+        return
+    lines = ["<b>Сохранённые поиски</b>"]
+    for item in items:
+        lines.append(
+            f"• {html.escape(item.name)} — {item.mode}, каждые {item.interval} сек, "
+            f"{'вкл' if item.enabled else 'выкл'}"
+        )
+    await cb.message.edit_text("\n".join(lines), reply_markup=saved_searches_keyboard(items))
+
+
+@router.callback_query(F.data.startswith("search_toggle:"))
+async def toggle_saved_search(cb: types.CallbackQuery):
+    await cb.answer()
+    db = SessionLocal()
+    try:
+        repo = LeadRepository(db)
+        user = UserRepository(db).get_by_telegram_id(str(cb.from_user.id))
+        if user:
+            repo.toggle_saved_search(user.id, int(cb.data.split(":", 1)[1]))
+    finally:
+        db.close()
+    await saved_searches(cb)
+
+
+@router.callback_query(F.data.startswith("search_delete:"))
+async def delete_saved_search(cb: types.CallbackQuery):
+    await cb.answer()
+    db = SessionLocal()
+    try:
+        repo = LeadRepository(db)
+        user = UserRepository(db).get_by_telegram_id(str(cb.from_user.id))
+        if user:
+            repo.delete_saved_search(user.id, int(cb.data.split(":", 1)[1]))
+    finally:
+        db.close()
+    await saved_searches(cb)
+
+
+@router.callback_query(F.data.startswith("lead_status:"))
+async def set_lead_status(cb: types.CallbackQuery):
+    _, lead_id, status = cb.data.split(":", 2)
+    db = SessionLocal()
+    try:
+        updated = LeadRepository(db).set_saved_lead_status(str(cb.from_user.id), lead_id, status)
+    finally:
+        db.close()
+    await cb.answer("Статус обновлён" if updated else "Лид не найден в сохранённых", show_alert=not updated)
+    if updated:
+        await cb.message.answer(f"Статус лида: {html.escape(status)}")
 
 
 @router.callback_query(F.data == "export_menu")

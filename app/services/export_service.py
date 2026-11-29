@@ -21,6 +21,7 @@ HEADERS = [
     "Source URL", "Evidence", "Publication Date",
     "Contact", "Contact Source", "Lead Score", "Confidence",
     "Relevance", "Score Explanation", "Status", "Next Action",
+    "Relevance Score", "Intent", "Outreach Draft",
 ]
 
 
@@ -45,6 +46,9 @@ def lead_row(lead: dict[str, Any]) -> list[str]:
         safe_cell(str(score.get("explanation") or lead.get("score_explanation") or "").replace("\n", " ")),
         safe_cell(lead.get("status")),
         safe_cell(lead.get("next_action")),
+        safe_cell(lead.get("relevance", "")),
+        safe_cell(lead.get("intent", "")),
+        safe_cell(lead.get("outreach_draft", "")),
     ]
 
 

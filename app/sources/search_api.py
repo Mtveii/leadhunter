@@ -5,16 +5,6 @@ from app.core.utils import clean_text, domain_from_url, make_lead_id, normalize_
 from app.sources.base import HttpSourceAdapter
 
 
-class ManualImportSource(HttpSourceAdapter):
-    name = "manual_import"
-
-    async def search_active(self, query: str, region: str | None = None, **kwargs) -> list[dict[str, Any]]:
-        return []
-
-    async def search_opportunity(self, profile: dict[str, Any], region: str | None = None, **kwargs) -> list[dict[str, Any]]:
-        return []
-
-
 class SearchAPIAdapter(HttpSourceAdapter):
     name = "search_api"
     api_url = "https://www.googleapis.com/customsearch/v1"

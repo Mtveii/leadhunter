@@ -78,8 +78,8 @@ async def test_presets_trigger_one_click_search(monkeypatch):
 
     calls = []
 
-    async def fake_perform(target, state, region):
-        calls.append((target, region, await state.get_data()))
+    async def fake_perform(target, state, region, telegram_id=None):
+        calls.append((target, region, await state.get_data(), telegram_id))
 
     monkeypatch.setattr(search_flow, "perform_search", fake_perform)
     context = make_context()
@@ -88,6 +88,7 @@ async def test_presets_trigger_one_click_search(monkeypatch):
     assert cb.answered
     assert calls[0][1] == (settings.default_region or None)
     assert calls[0][2]["source_names"] == ["openprocurement"]
+    assert calls[0][3] == str(cb.from_user.id)
     assert await context.get_state() is None
 
 

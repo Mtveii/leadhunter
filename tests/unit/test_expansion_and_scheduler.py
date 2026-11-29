@@ -81,7 +81,7 @@ def test_relevance_reranker_filters_and_sorts():
     assert len(result) == 2
     assert result[0] is relevant
     assert result[0]["relevance_label"] == "сильное совпадение"
-    assert result[1]["relevance_label"] == "слабое совпадение"
+    assert result[1]["relevance_label"] == "без явного совпадения"
     strict = RelevanceReranker(min_relevance=0.5).apply([irrelevant, relevant], query="python")
     assert strict == [relevant]
 
@@ -179,7 +179,7 @@ def scheduler_db(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scheduler_dedups_across_runs(scheduler_db, monkeypatch):
-    monkeypatch.setattr("app.workers.scheduler.build_default_sources", list)
+    monkeypatch.setattr("app.workers.scheduler.build_default_sources", lambda client=None: [])
     monkeypatch.setattr("app.workers.scheduler.build_search_service", lambda **kwargs: FakeSearchService([LEAD]))
     scheduler = LeadHunterScheduler(query="python")
     first = await scheduler.run_once()

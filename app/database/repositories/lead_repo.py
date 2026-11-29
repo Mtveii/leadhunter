@@ -5,7 +5,17 @@ from dateutil import parser as date_parser
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.database.models import Lead, LeadContact, LeadEvidence, LeadScore, SalesProfile, SavedLead, SearchJob, User
+from app.database.models import (
+    Lead,
+    LeadContact,
+    LeadEvidence,
+    LeadScore,
+    SalesProfile,
+    SavedLead,
+    SavedSearch,
+    SearchJob,
+    User,
+)
 
 
 def _parse_date(value: Any) -> datetime | None:
@@ -106,12 +116,15 @@ class LeadRepository:
                 ))
         score = lead_data.get("score") or {}
         if score:
+            self.db.query(LeadScore).filter(LeadScore.lead_id == lead.id).delete()
             self.db.add(LeadScore(
                 lead_id=lead.id,
                 total_score=float(lead_data.get("lead_score") or score.get("total_score") or 0),
                 component_scores=score.get("component_scores") or {},
                 confidence=score.get("confidence") or "low",
                 explanation=str(score.get("explanation") or "")[:1024],
+                relevance=lead_data.get("relevance"),
+                relevance_label=lead_data.get("relevance_label"),
             ))
         self.db.commit()
         self.db.refresh(lead)
@@ -203,7 +216,7 @@ class LeadRepository:
             job.completed_at = datetime.now(UTC).replace(tzinfo=None)
             self.db.commit()
 
-    def get_or_create_profile(self, telegram_id: str, services: list[str]) -> SalesProfile:
+    def get_or_create_profile(self, telegram_id: str, services: list[str] | None = None) -> SalesProfile:
         user_repo = UserRepository(self.db)
         user = user_repo.get_by_telegram_id(telegram_id) or user_repo.create_user(telegram_id)
         profile = self.db.query(SalesProfile).filter(SalesProfile.user_id == user.id).first()
@@ -211,7 +224,7 @@ class LeadRepository:
             profile = SalesProfile(
                 user_id=user.id,
                 name="Профиль по умолчанию",
-                services=services,
+                services=services or [],
                 target_industries=[],
                 target_regions=[],
                 target_client_types=[],
@@ -221,7 +234,86 @@ class LeadRepository:
             self.db.add(profile)
             self.db.commit()
             self.db.refresh(profile)
+        elif services is not None:
+            profile.services = list(services)
+            profile.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            self.db.commit()
+            self.db.refresh(profile)
         return profile
+
+    def create_saved_search(
+        self,
+        user_id: int,
+        name: str,
+        mode: str,
+        query: str | None,
+        services: list[str] | None,
+        region: str | None,
+        source_names: list[str] | None,
+        interval: int,
+    ) -> SavedSearch:
+        search = SavedSearch(
+            user_id=user_id,
+            name=name[:128],
+            mode=mode,
+            query=query,
+            services=list(services or []),
+            region=region,
+            source_names=list(source_names or []),
+            interval=max(300, interval),
+        )
+        self.db.add(search)
+        self.db.commit()
+        self.db.refresh(search)
+        return search
+
+    def list_saved_searches(self, user_id: int) -> list[SavedSearch]:
+        return self.db.query(SavedSearch).filter(SavedSearch.user_id == user_id).all()
+
+    def get_saved_search(self, user_id: int, search_id: int) -> SavedSearch | None:
+        return self.db.query(SavedSearch).filter(
+            SavedSearch.user_id == user_id, SavedSearch.id == search_id
+        ).first()
+
+    def delete_saved_search(self, user_id: int, search_id: int) -> bool:
+        search = self.get_saved_search(user_id, search_id)
+        if not search:
+            return False
+        self.db.delete(search)
+        self.db.commit()
+        return True
+
+    def toggle_saved_search(self, user_id: int, search_id: int) -> SavedSearch | None:
+        search = self.get_saved_search(user_id, search_id)
+        if search:
+            search.enabled = not search.enabled
+            self.db.commit()
+            self.db.refresh(search)
+        return search
+
+    def mark_search_run(self, search_id: int) -> None:
+        search = self.db.query(SavedSearch).filter(SavedSearch.id == search_id).first()
+        if search:
+            search.last_run_at = datetime.now(UTC).replace(tzinfo=None)
+            self.db.commit()
+
+    def set_saved_lead_status(
+        self, telegram_id: str, lead_id: str, status: str, next_action: str | None = None
+    ) -> bool:
+        saved = (
+            self.db.query(SavedLead)
+            .join(User, SavedLead.user_id == User.id)
+            .join(Lead, SavedLead.lead_id == Lead.id)
+            .filter(User.telegram_id == str(telegram_id), Lead.lead_id == lead_id)
+            .first()
+        )
+        if not saved:
+            return False
+        saved.status = status
+        if next_action is not None:
+            saved.next_action = next_action
+        self.db.commit()
+        return True
 
 
 class UserRepository:

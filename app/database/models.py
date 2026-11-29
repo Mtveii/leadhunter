@@ -14,6 +14,7 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     sales_profiles = relationship("SalesProfile", back_populates="user")
     saved_leads = relationship("SavedLead", back_populates="user")
+    saved_searches = relationship("SavedSearch", back_populates="user", cascade="all, delete-orphan")
 
 
 class SalesProfile(Base):
@@ -103,6 +104,8 @@ class LeadScore(Base):
     component_scores = Column(JSON, default=dict)
     confidence = Column(String(16), default="low")  # high, medium, low
     explanation = Column(String(1024), nullable=True)
+    relevance = Column(Float, nullable=True)
+    relevance_label = Column(String(32), nullable=True)
     calculated_at = Column(DateTime(timezone=True), server_default=func.now())
     lead = relationship("Lead", back_populates="scores")
 
@@ -120,20 +123,19 @@ class SavedLead(Base):
     lead = relationship("Lead", back_populates="saved_by")
 
 
-class Subscription(Base):
-    __tablename__ = "subscriptions"
+class SavedSearch(Base):
+    __tablename__ = "saved_searches"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    plan = Column(String(32), default="free")  # free, pro, agency
-    status = Column(String(16), default="active")
-    started_at = Column(DateTime(timezone=True), server_default=func.now())
-    expires_at = Column(DateTime(timezone=True), nullable=True)
-
-
-class UsageRecord(Base):
-    __tablename__ = "usage_records"
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    operation = Column(String(64), nullable=False)
-    units = Column(Integer, default=1)
+    name = Column(String(128), nullable=False)
+    mode = Column(String(32), nullable=False)
+    query = Column(String(1024), nullable=True)
+    services = Column(JSON, default=list)
+    region = Column(String(64), nullable=True)
+    source_names = Column(JSON, default=list)
+    interval = Column(Integer, default=3600)
+    enabled = Column(Boolean, default=True)
+    last_run_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    user = relationship("User", back_populates="saved_searches")
+

@@ -8,7 +8,6 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.bot.filters.search_filter import SearchQueryFilter
 from app.bot.handlers import callbacks, commands, search_flow
 from app.bot.handlers.callbacks import SettingsStates
 from app.bot.handlers.search_flow import SearchStates
@@ -122,7 +121,7 @@ class FakeSearchService:
 
 
 def patch_search(monkeypatch, leads):
-    monkeypatch.setattr(search_flow, "build_default_sources", list)
+    monkeypatch.setattr(search_flow, "build_default_sources", lambda client=None: [])
     monkeypatch.setattr(search_flow, "build_search_service", lambda **kwargs: FakeSearchService(leads))
 
 
@@ -260,7 +259,7 @@ async def test_skip_region_performs_search_and_saves(db_session, monkeypatch):
 @pytest.mark.asyncio
 async def test_get_region_performs_search(db_session, monkeypatch):
     service = FakeSearchService([SAMPLE_LEAD])
-    monkeypatch.setattr(search_flow, "build_default_sources", list)
+    monkeypatch.setattr(search_flow, "build_default_sources", lambda client=None: [])
     monkeypatch.setattr(search_flow, "build_search_service", lambda **kwargs: service)
     context = make_context()
     await context.set_state(SearchStates.waiting_region)
@@ -277,7 +276,7 @@ async def test_perform_search_with_no_results(db_session, monkeypatch):
     await context.update_data(mode="active", query="nothing")
     message = FakeMessage()
     await search_flow.perform_search(message, context, None)
-    assert any("Ничего не найдено" in str(answer["text"]) for answer in message.answers)
+    assert any("Ничего релевантного" in str(answer["text"]) for answer in message.answers)
 
 
 @pytest.mark.asyncio
@@ -404,14 +403,6 @@ async def test_user_tracking_middleware_creates_user_once(db_session, monkeypatc
     assert db_session.query(User).filter_by(telegram_id="77").count() == 1
 
 
-@pytest.mark.asyncio
-async def test_search_query_filter():
-    search_filter = SearchQueryFilter()
-    assert await search_filter(FakeMessage(text="python developer")) is True
-    assert await search_filter(FakeMessage(text="abc")) is False
-    assert await search_filter(FakeMessage(text="")) is False
-
-
 def test_keyboards_contain_expected_callback_data():
     assert [button.callback_data for button in main_menu().inline_keyboard[0]] == ["new_search"]
     assert [button.callback_data for row in search_modes().inline_keyboard for button in row] == [
@@ -419,7 +410,7 @@ def test_keyboards_contain_expected_callback_data():
     ]
     assert [button.callback_data for row in skip_region().inline_keyboard for button in row] == ["skip_region", "back_main"]
     assert [button.callback_data for row in results_menu().inline_keyboard for button in row] == [
-        "export_csv", "export_xlsx", "my_leads", "new_search"
+        "export_csv", "export_xlsx", "my_leads", "new_search", "saved_searches"
     ]
     assert [button.callback_data for row in export_menu().inline_keyboard for button in row] == [
         "export_csv", "export_xlsx", "back_main"

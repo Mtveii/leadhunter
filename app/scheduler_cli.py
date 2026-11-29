@@ -17,14 +17,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", "-n", type=int, default=10)
     parser.add_argument("--interval", type=int, default=settings.scheduler_interval)
     parser.add_argument("--chat-id", default=settings.scheduler_chat_id or None)
+    parser.add_argument("--saved", action="store_true", help="выполнять только сохранённые в боте поиски")
     parser.add_argument("--once", action="store_true", help="выполнить один цикл и выйти")
     return parser
 
 
 def main() -> int:
     args = build_parser().parse_args()
-    if args.mode == "active" and not args.query:
-        raise SystemExit("Укажите --query или используйте --mode opportunity")
+    if args.mode == "active" and not args.query and not args.saved:
+        raise SystemExit("Укажите --query, --saved или используйте --mode opportunity")
     services = [item.strip() for item in (args.services or settings.default_services).split(",") if item.strip()]
     scheduler = LeadHunterScheduler(
         query=args.query,
@@ -34,9 +35,11 @@ def main() -> int:
         limit=args.limit,
         interval=args.interval,
         chat_id=args.chat_id,
+        saved_only=args.saved,
     )
     if args.once:
-        leads = asyncio.run(scheduler.run_once())
+        leads = [] if args.saved else asyncio.run(scheduler.run_once())
+        leads = leads + asyncio.run(scheduler.run_saved_searches())
         print(f"Новых лидов: {len(leads)}")
         for lead in leads:
             print(f"{lead.get('lead_score', 0)} | {lead['normalized_name'][:60]} | {lead['evidence']['source_url']}")

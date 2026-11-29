@@ -2,10 +2,15 @@ import asyncio
 import logging
 from typing import Any
 
+import httpx
+
+from app.ai.outreach_draft import OutreachDraftService
 from app.core.config import settings
 from app.core.utils import domain_from_url, normalize_url
+from app.enrichment.contact_finder import ContactFinder
 from app.enrichment.employer_enricher import EmployerEnricher
 from app.enrichment.page_enricher import PageEnricher
+from app.services.intent_service import classify_intent
 from app.services.query_expander import expand_query
 from app.services.rerank_service import RelevanceReranker
 from app.services.scoring_service import ScoringService
@@ -22,10 +27,16 @@ class SearchService:
         scorer: ScoringService | None = None,
         profile: dict[str, Any] | None = None,
         employer_enricher=None,
+        draft_service: OutreachDraftService | None = None,
+        client: httpx.AsyncClient | None = None,
+        contact_finder: ContactFinder | None = None,
     ):
+        self.client = client
         self.sources = sources or []
         self.enricher = enricher
         self.employer_enricher = employer_enricher
+        self.contact_finder = contact_finder
+        self.draft_service = draft_service
         self.scorer = scorer or ScoringService()
         self.profile = profile or {}
 
@@ -87,15 +98,38 @@ class SearchService:
             unique = await self.enricher.enrich_leads(unique)
         if enrich and settings.enable_employer_enrichment and self.employer_enricher:
             unique = await self.employer_enricher.enrich_leads(unique)
+        if enrich and self.contact_finder:
+            for lead in unique:
+                if (lead.get("contact") or {}).get("contact_value") or not lead.get("company_domain"):
+                    continue
+                contacts = await self.contact_finder.find_published_contacts(lead["company_domain"])
+                for kind, key in (("email", "email"), ("telegram", "telegram"), ("form", "form_url"), ("phone", "phone")):
+                    if contacts.get(key):
+                        lead["contact"] = {
+                            "contact_type": kind,
+                            "contact_value": contacts[key],
+                            "source_url": contacts.get("source_url"),
+                        }
+                        break
         for lead in unique:
+            lead["intent"] = classify_intent(lead) if settings.enable_intent_filter else "neutral"
             lead["score"] = self.scorer.calculate(lead, profile)
             lead["lead_score"] = lead["score"]["total_score"]
             lead["confidence"] = lead["score"]["confidence"]
-        if settings.enable_relevance_filter:
+        if settings.enable_relevance_filter and (query or profile):
             unique = RelevanceReranker(min_relevance=settings.relevance_min_score).apply(unique, query or "", profile)
         else:
             unique.sort(key=lambda lead: lead["lead_score"], reverse=True)
-        return unique[:max_results]
+        unique = unique[:max_results]
+        if settings.enable_outreach_draft and self.draft_service:
+            for lead in unique:
+                lead["outreach_draft"] = await self.draft_service.draft(lead, profile.get("services"))
+        if unique and settings.lead_webhook_url and self.client is not None:
+            try:
+                await self.client.post(settings.lead_webhook_url, json={"leads": unique})
+            except Exception:
+                logger.warning("Lead webhook delivery failed", exc_info=True)
+        return unique
 
     async def search_active_demand(
         self,
@@ -212,10 +246,14 @@ def build_search_service(
     client=None,
     profile: dict[str, Any] | None = None,
 ) -> SearchService:
-    page_enricher = PageEnricher(limit=settings.enrichment_limit)
+    page_enricher = PageEnricher(client=client, limit=settings.enrichment_limit)
     return SearchService(
         sources=sources,
         enricher=page_enricher,
         employer_enricher=EmployerEnricher(fetcher=page_enricher, limit=settings.employer_enrichment_limit),
         profile=profile,
+        draft_service=OutreachDraftService(),
+        client=client,
+        contact_finder=ContactFinder(client=client),
     )
+

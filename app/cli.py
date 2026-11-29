@@ -6,6 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from app.core.config import settings
 from app.services.export_service import ExportService
 from app.services.search_service import SearchService, build_search_service
@@ -66,15 +68,19 @@ async def run_search(args: argparse.Namespace, service: SearchService, profile: 
 
 async def amain(args: argparse.Namespace) -> int:
     profile = load_profile(args)
-    sources = build_default_sources()
-    if args.source:
-        selected = set(args.source)
-        sources = [source for source in sources if source.name in selected]
-        unknown = selected - {source.name for source in sources}
-        if unknown:
-            raise SystemExit(f"Неизвестные или отключённые источники: {', '.join(sorted(unknown))}")
-    service = build_search_service(sources=sources, profile=profile)
-    leads = await run_search(args, service, profile)
+    client = httpx.AsyncClient(timeout=settings.request_timeout, follow_redirects=True)
+    try:
+        sources = build_default_sources(client=client)
+        if args.source:
+            selected = set(args.source)
+            sources = [source for source in sources if source.name in selected]
+            unknown = selected - {source.name for source in sources}
+            if unknown:
+                raise SystemExit(f"Неизвестные или отключённые источники: {', '.join(sorted(unknown))}")
+        service = build_search_service(sources=sources, client=client, profile=profile)
+        leads = await run_search(args, service, profile)
+    finally:
+        await client.aclose()
 
     formats = [item.strip().lower() for item in args.format.split(",") if item.strip()]
     exporter = ExportService()

@@ -5,7 +5,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, Update
 
 from app.bot.handlers import callbacks, commands, menu, search_flow
 from app.bot.middlewares.admin_only import AdminOnlyMiddleware
@@ -23,14 +23,27 @@ BOT_COMMANDS = [
     BotCommand(command="leads", description="Сохранённые лиды"),
     BotCommand(command="export", description="Экспорт CSV/XLSX"),
     BotCommand(command="settings", description="Услуги для поиска"),
+    BotCommand(command="profile", description="Мой профиль продаж"),
+    BotCommand(command="subscribe", description="Автоповтор последнего поиска"),
+    BotCommand(command="searches", description="Список авто-поисков"),
     BotCommand(command="status", description="Статус и статистика"),
     BotCommand(command="plan", description="Тарифы"),
     BotCommand(command="help", description="Справка"),
 ]
 
 
+async def handle_error(update: Update, exception: Exception) -> bool:
+    logger.error("Unhandled bot error on %s: %s", update, exception, exc_info=exception)
+    if update.message:
+        await update.message.answer("Произошла ошибка. Детали записаны в лог, попробуй ещё раз.")
+    elif update.callback_query:
+        await update.callback_query.answer("Произошла ошибка, попробуй ещё раз.", show_alert=True)
+    return True
+
+
 def build_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
+    dp.errors.register(handle_error)
     dp.message.middleware(AdminOnlyMiddleware())
     dp.message.middleware(UserTrackingMiddleware())
     dp.callback_query.middleware(AdminOnlyMiddleware())

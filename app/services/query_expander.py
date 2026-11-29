@@ -29,6 +29,8 @@ def expand_query(query: str, max_variants: int = 3) -> list[str]:
             variants.append(candidate)
             if len(variants) >= max_variants:
                 return variants
+    if len(text.split()) < 3:
+        return variants
     for token in re.findall(r"[\w-]+", text.lower()):
         if len(token) <= 3 or token == text.lower() or token in seen:
             continue

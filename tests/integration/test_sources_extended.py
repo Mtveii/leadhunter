@@ -9,8 +9,7 @@ from app.sources.freelancehunt import FreelancehuntSource
 from app.sources.hackernews import HackerNewsSource
 from app.sources.registry import build_default_sources
 from app.sources.remoteok import RemoteOKSource
-from app.sources.search_api import ManualImportSource, SearchAPIAdapter
-from app.sources.upwork_search import UpworkSearchAdapter
+from app.sources.search_api import SearchAPIAdapter
 from app.sources.workingnomads import WorkingNomadsSource
 
 
@@ -203,14 +202,6 @@ async def test_search_api_with_key_maps_google_results():
     assert len(opportunity) == 1
     assert capture["params"]["key"] == "key"
     assert capture["params"]["cx"] == "cx"
-
-
-@pytest.mark.asyncio
-async def test_manual_import_and_upwork_never_fabricate():
-    assert await ManualImportSource().search_active("python") == []
-    assert await ManualImportSource().search_opportunity({}) == []
-    assert await UpworkSearchAdapter().search_active("python") == []
-    assert await UpworkSearchAdapter().search_opportunity({}) == []
 
 
 @pytest.mark.asyncio

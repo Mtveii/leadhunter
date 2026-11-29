@@ -13,7 +13,6 @@ from app.sources.openprocurement import OpenProcurementSource
 from app.sources.remoteok import RemoteOKSource
 from app.sources.remotive import RemotiveSource
 from app.sources.search_api import SearchAPIAdapter
-from app.sources.upwork_search import UpworkSearchAdapter
 from app.sources.weworkremotely import WeWorkRemotelySource
 from app.sources.workingnomads import WorkingNomadsSource
 
@@ -65,7 +64,6 @@ __all__ = [
     "RemotiveSource",
     "SearchAPIAdapter",
     "SourceAdapter",
-    "UpworkSearchAdapter",
     "WeWorkRemotelySource",
     "WorkingNomadsSource",
     "build_default_sources",

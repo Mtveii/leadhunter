@@ -21,7 +21,7 @@ services:
       - .env.container
     volumes:
       - leadhunter_data:/app/data
-    command: ["python", "-m", "app.scheduler_cli", "-q", "python developer", "--interval", "3600"]
+    command: ["python", "-m", "app.scheduler_cli", "--saved", "--interval", "3600"]
     restart: unless-stopped
 
 volumes:

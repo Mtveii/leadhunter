@@ -1,12 +1,14 @@
 import html
+import logging
 from typing import Any
 
+import httpx
 from aiogram import F, Router, types
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
-from app.bot.keyboards.inline import results_menu, search_modes, skip_region
+from app.bot.keyboards.inline import lead_actions, main_menu, results_menu, search_modes, skip_region
 from app.core.config import settings
 from app.database.repositories.lead_repo import LeadRepository, UserRepository
 from app.database.session import SessionLocal
@@ -15,6 +17,7 @@ from app.services.search_service import build_search_service
 from app.sources.registry import build_default_sources
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 
 class SearchStates(StatesGroup):
@@ -34,8 +37,22 @@ async def show_search_modes(target: types.Message) -> None:
     )
 
 
+def load_profile(telegram_id: str) -> dict[str, Any]:
+    db = SessionLocal()
+    try:
+        profile = LeadRepository(db).get_or_create_profile(telegram_id)
+        return {
+            "services": list(profile.services or []),
+            "target_industries": list(profile.target_industries or []),
+            "target_regions": list(profile.target_regions or []),
+            "excluded_terms": list(profile.excluded_terms or []),
+            "minimum_budget": profile.minimum_budget,
+        }
+    finally:
+        db.close()
+
+
 @router.message(Command("search"), StateFilter(None))
-@router.message(F.text.contains("поиск"), StateFilter(None))
 async def search_start(message: types.Message, state: FSMContext):
     await state.clear()
     await show_presets(message)
@@ -62,7 +79,7 @@ async def preset_search(cb: types.CallbackQuery, state: FSMContext):
         services=preset["services"],
         source_names=preset.get("sources"),
     )
-    await perform_search(cb.message, state, settings.default_region or None)
+    await perform_search(cb.message, state, settings.default_region or None, telegram_id=str(cb.from_user.id))
 
 
 @router.callback_query(F.data == "preset_custom")
@@ -147,56 +164,88 @@ def lead_card(lead: dict[str, Any]) -> str:
     contact_value = str(contact.get("contact_value") or "")
     if contact_value and contact_value.lower() not in ("unknown", "none"):
         text += f"\nКонтакт: {html.escape(contact_value[:120])}"
+    draft = str(lead.get("outreach_draft") or "")
+    if draft:
+        text += f"\nЧерновик: {html.escape(draft[:200])}"
     return text
 
 
-async def perform_search(target: types.Message, state: FSMContext, region: str | None) -> None:
+async def perform_search(
+    target: types.Message,
+    state: FSMContext,
+    region: str | None,
+    telegram_id: str | None = None,
+) -> None:
     data = await state.get_data()
     mode = data.get("mode", "active")
     query = data.get("query") or ""
-    services = data.get("services") or [
+    owner_id = str(telegram_id or (target.from_user.id if target.from_user else target.chat.id))
+    saved_profile = load_profile(owner_id)
+    services = data.get("services") or saved_profile["services"] or [
         item.strip() for item in settings.default_services.split(",") if item.strip()
     ]
+    profile = dict(saved_profile)
+    profile["services"] = services
     source_names = data.get("source_names")
-    profile = {"services": services}
-    telegram_id = str(target.from_user.id if target.from_user else target.chat.id)
     await state.clear()
+    await state.update_data(last_search={
+        "mode": mode,
+        "query": query,
+        "services": services,
+        "region": region,
+        "source_names": source_names,
+    })
     await target.answer(f"🔎 Ищу по публичным источникам: {html.escape(query[:120])} ...")
 
-    sources = build_default_sources()
-    if source_names:
-        sources = [source for source in sources if source.name in source_names]
-    service = build_search_service(sources=sources, profile=profile)
-    leads = await service.search(
-        mode=mode,
-        query=query,
-        region=region,
-        profile=profile,
-        max_results=5,
-        enrich=True,
-    )
+    client = httpx.AsyncClient(timeout=settings.request_timeout, follow_redirects=True)
+    try:
+        sources = build_default_sources(client=client)
+        if source_names:
+            sources = [source for source in sources if source.name in source_names]
+        service = build_search_service(sources=sources, client=client, profile=profile)
+        leads = await service.search(
+            mode=mode,
+            query=query,
+            region=region,
+            profile=profile,
+            max_results=settings.search_result_limit,
+            enrich=True,
+        )
+    except Exception as exc:
+        logger.exception("Search failed for user %s", owner_id)
+        await target.answer(
+            f"Ошибка поиска: {html.escape(type(exc).__name__)}. Попробуй позже или другой запрос.",
+            reply_markup=main_menu(),
+        )
+        return
+    finally:
+        await client.aclose()
 
     db = SessionLocal()
     try:
         repo = LeadRepository(db)
         user_repo = UserRepository(db)
-        user = user_repo.get_by_telegram_id(telegram_id) or user_repo.create_user(telegram_id)
+        user = user_repo.get_by_telegram_id(owner_id) or user_repo.create_user(owner_id)
         job = repo.create_search_job(user.id, mode, query, region)
-        repo.save_many(telegram_id, leads)
+        repo.save_many(owner_id, leads)
         repo.finish_search_job(job.id, len(leads))
+    except Exception:
+        logger.exception("Failed to persist search results for user %s", owner_id)
     finally:
         db.close()
 
     if not leads:
         await target.answer(
-            "Ничего не найдено по этому запросу. Попробуй другой запрос или режим поиска компаний.",
+            "Ничего релевантного не найдено. Проверь /settings (услуги) или попробуй другой запрос/режим.",
             reply_markup=results_menu(),
         )
         return
-    for lead in leads[:5]:
-        await target.answer(lead_card(lead))
+    for lead in leads:
+        await target.answer(lead_card(lead), reply_markup=lead_actions(str(lead.get("lead_id") or "")))
+    weak = sum(1 for lead in leads if (lead.get("relevance") or 0) < settings.relevance_gate)
+    note = f"\n⚠️ Ниже порога релевантности: {weak} из {len(leads)} — проверь источник перед отправкой."
     await target.answer(
-        f"Найдено и сохранено: {len(leads)}. Экспорт доступен ниже.",
+        f"Найдено и сохранено: {len(leads)}.{note if weak else ''}",
         reply_markup=results_menu(),
     )
 
@@ -204,14 +253,14 @@ async def perform_search(target: types.Message, state: FSMContext, region: str |
 @router.callback_query(F.data == "skip_region", SearchStates.waiting_region)
 async def skip_region_handler(cb: types.CallbackQuery, state: FSMContext):
     await cb.answer()
-    await perform_search(cb.message, state, None)
+    await perform_search(cb.message, state, None, telegram_id=str(cb.from_user.id))
 
 
 @router.callback_query(F.data == "fresh_jobs")
 async def fresh_jobs(cb: types.CallbackQuery, state: FSMContext):
     await cb.answer()
     await state.set_state(SearchStates.waiting_query)
-    await state.update_data(mode="active")
+    await state.update_data(mode="active", source_names=None)
     await cb.message.edit_text("Введи запрос для поиска заказов и вакансий.")
 
 
@@ -219,11 +268,11 @@ async def fresh_jobs(cb: types.CallbackQuery, state: FSMContext):
 async def find_companies(cb: types.CallbackQuery, state: FSMContext):
     await cb.answer()
     await state.set_state(SearchStates.waiting_services)
-    await state.update_data(mode="opportunity")
+    await state.update_data(mode="opportunity", source_names=None)
     await cb.message.edit_text("Введи услуги через запятую для поиска компаний.")
 
 
 @router.message(SearchStates.waiting_region)
 async def get_region(message: types.Message, state: FSMContext):
     region = message.text.strip() if message.text else None
-    await perform_search(message, state, region)
+    await perform_search(message, state, region, telegram_id=str(message.from_user.id))

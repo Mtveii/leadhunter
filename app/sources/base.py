@@ -29,6 +29,7 @@ class HttpSourceAdapter(SourceAdapter):
         self._timeout = timeout
         self._cache: dict[tuple[str, tuple[tuple[str, str], ...]], tuple[float, int, str]] = {}
         self._last_request: dict[str, float] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
 
     @staticmethod
     def _cache_key(url: str, params: dict[str, Any] | None) -> tuple[str, tuple[tuple[str, str], ...]]:
@@ -47,12 +48,15 @@ class HttpSourceAdapter(SourceAdapter):
             if expires > now:
                 request = httpx.Request("GET", url, params=params)
                 return httpx.Response(status, text=text, request=request)
-        if settings.enable_rate_limit and self._client is None:
+        if settings.enable_rate_limit:
             host = urlparse(url).hostname or url
-            elapsed = now - self._last_request.get(host, 0.0)
-            delay = settings.rate_limit_interval - elapsed
-            if delay > 0:
-                await asyncio.sleep(delay)
+            lock = self._locks.setdefault(host, asyncio.Lock())
+            async with lock:
+                elapsed = time.monotonic() - self._last_request.get(host, 0.0)
+                delay = settings.rate_limit_interval - elapsed
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                self._last_request[host] = time.monotonic()
         headers = {"User-Agent": self.user_agent, "Accept": "*/*"}
         if extra_headers:
             headers.update(extra_headers)
