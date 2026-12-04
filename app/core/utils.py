@@ -36,7 +36,7 @@ def normalize_url(url: str | None) -> str:
         url = match.group(0)
         parsed = urlparse(url)
     path = parsed.path.rstrip("/")
-    return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), path, "", "", ""))
+    return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), path, parsed.params, parsed.query, ""))
 
 
 def is_public_http_url(url: str | None) -> bool:
@@ -96,8 +96,31 @@ def matches_query(query: str, text: str) -> bool:
     if not query:
         return True
     haystack = text.lower()
-    tokens = [t for t in re.findall(r"[\w\-]+", query.lower()) if len(t) > 2]
+    stopwords = {
+        "для", "под", "ищу", "нужен", "нужна", "нужно", "поиск",
+        "за", "на", "в", "и", "а", "with", "for", "the", "a", "an", "to",
+    }
+    synonyms = {
+        "телеграм": {"telegram", "телеграм", "tg"},
+        "telegram": {"telegram", "телеграм", "tg"},
+        "бот": {"bot", "бот", "робот", "robot"},
+        "бота": {"bot", "бот", "робот", "robot"},
+        "разработчик": {"developer", "разработчик", "engineer", "инженер"},
+        "developer": {"developer", "разработчик", "engineer", "инженер"},
+        "сайт": {"site", "сайт", "website", "веб-сайт", "веб"},
+        "website": {"site", "сайт", "website", "веб-сайт", "веб"},
+        "автоматизация": {"automation", "автоматизация", "автомат"},
+        "automation": {"automation", "автоматизация", "автомат"},
+    }
+    raw_tokens = [t for t in re.findall(r"[\w\-]+", query.lower()) if len(t) > 2]
+    tokens = [token for token in raw_tokens if token not in stopwords]
+    tokens = list(dict.fromkeys(tokens))
     if not tokens:
         return True
-    matched = sum(1 for token in tokens if re.search(rf"\b{re.escape(token)}\b", haystack, re.IGNORECASE))
-    return matched >= max(1, (len(tokens) + 1) // 2)
+    matched = 0
+    for token in tokens:
+        variants = synonyms.get(token, {token})
+        if any(re.search(rf"\b{re.escape(variant)}\b", haystack, re.IGNORECASE) for variant in variants):
+            matched += 1
+    required = 1 if len(tokens) == 1 else max(2, (len(tokens) + 1) // 2)
+    return matched >= required

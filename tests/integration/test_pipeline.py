@@ -77,6 +77,32 @@ async def test_pipeline_dedup_enrich_and_score(source_items):
     assert lead["evidence"]["source_url"] == "https://jobs.example/job/1"
 
 
+@pytest.mark.asyncio
+async def test_search_service_filters_offer_profiles_and_preserves_source_region():
+    items = [
+        {
+            "lead_id": "offer-1",
+            "url": "https://news.example/item?id=1",
+            "title": "I build Telegram bots",
+            "company": "HN:freelancer",
+            "description": "I'm open to freelance and contract offers",
+        },
+        {
+            "lead_id": "demand-1",
+            "url": "https://jobs.example/job/2",
+            "title": "Python developer",
+            "company": "Acme",
+            "description": "We are looking for a Python developer",
+            "location": "Berlin",
+        },
+    ]
+    service = SearchService(sources=[FakeSource(items)], enricher=None)
+    leads = await service.search_active_demand("Python developer", region="UA", max_results=5)
+    assert len(leads) == 1
+    assert leads[0]["normalized_name"] == "Python developer"
+    assert leads[0]["country"] == "Berlin"
+
+
 def test_export_escapes_formulas_and_writes_xlsx(tmp_path: Path):
     leads = [{
         "lead_id": "=CMD(1)",

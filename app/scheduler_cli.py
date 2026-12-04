@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import logging
 
 from app.core.config import settings
 from app.workers.scheduler import LeadHunterScheduler
@@ -23,6 +24,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     args = build_parser().parse_args()
     if args.mode == "active" and not args.query and not args.saved:
         raise SystemExit("Укажите --query, --saved или используйте --mode opportunity")

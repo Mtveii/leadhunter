@@ -88,6 +88,10 @@ async def test_intent_filter_separates_demand_and_offer():
         "normalized_name": "Hi HN, I've been running this bot",
         "evidence": {"evidence_text": "show hn"},
     }) == "offer"
+    assert classify_intent({
+        "normalized_name": "I build AI chatbots",
+        "evidence": {"evidence_text": "I'm open to freelance and contract offers"},
+    }) == "offer"
     assert classify_intent({"normalized_name": "Some news", "evidence": {}}) == "neutral"
 
 
@@ -145,7 +149,7 @@ async def test_search_service_isolates_source_failure():
 
 
 def test_core_utils_helpers():
-    assert normalize_url("https://Example.com/path/?a=1") == "https://example.com/path"
+    assert normalize_url("https://Example.com/path/?a=1") == "https://example.com/path?a=1"
     assert normalize_url("//jobs.example/job/1") == "https://jobs.example/job/1"
     assert normalize_url("not a url") == ""
     first = make_lead_id("remoteok", "https://example.com/1")

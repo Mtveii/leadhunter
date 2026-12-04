@@ -11,6 +11,16 @@ TOKEN_SYNONYMS = {
     "automation": ("automation", "автоматизация"),
 }
 
+MULTILINGUAL_SYNONYMS = {
+    "телеграм": ("telegram", "телеграм", "tg"),
+    "телеграмм": ("telegram", "телеграм", "телеграмм", "tg"),
+    "бот": ("bot", "бот", "robot", "робот"),
+    "разработчик": ("developer", "разработчик", "engineer", "инженер"),
+    "сайт": ("site", "сайт", "website", "веб"),
+    "автоматизация": ("automation", "автоматизация"),
+    "заказ": ("order", "project", "заказ", "проект"),
+}
+
 
 class RelevanceReranker:
     def __init__(self, min_relevance: float = 0.0):
@@ -33,15 +43,16 @@ class RelevanceReranker:
             values = (profile or {}).get(key) or []
             parts.extend(str(value) for value in values)
         tokens: list[str] = []
+        stopwords = {"для", "под", "ищу", "нужен", "нужна", "нужно", "заказ", "поиск", "with", "for", "the"}
         for part in parts:
             for token in re.findall(r"[\w-]+", part.lower()):
-                if len(token) > 2 and token not in tokens:
+                if len(token) > 2 and token not in stopwords and token not in tokens:
                     tokens.append(token)
         return tokens
 
     @staticmethod
     def _matches(token: str, text: str) -> bool:
-        variants = TOKEN_SYNONYMS.get(token, (token,))
+        variants = MULTILINGUAL_SYNONYMS.get(token, TOKEN_SYNONYMS.get(token, (token,)))
         return any(re.search(rf"\b{re.escape(variant)}\b", text) for variant in variants)
 
     def score(self, lead: dict[str, Any], query: str | None = None, profile: dict[str, Any] | None = None) -> float:

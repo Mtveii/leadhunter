@@ -154,12 +154,19 @@ class SearchService:
             url = normalize_url(item.get("url"))
             if not url:
                 continue
+            lead_intent = classify_intent({
+                "normalized_name": item.get("title") or item.get("company") or "",
+                "description": item.get("description"),
+                "evidence": {"evidence_text": item.get("description") or ""},
+            })
+            if lead_intent == "offer":
+                continue
             normalized.append({
                 "lead_id": item.get("lead_id") or url,
                 "normalized_name": item.get("title") or item.get("company") or domain_from_url(url) or url,
                 "company_name": item.get("company"),
                 "lead_type": "explicit_demand",
-                "country": region or item.get("country") or item.get("location"),
+                "country": item.get("country") or item.get("location") or region,
                 "industry": item.get("category"),
                 "status": "new",
                 "budget": item.get("budget"),
@@ -204,12 +211,19 @@ class SearchService:
             url = normalize_url(item.get("url"))
             if not url:
                 continue
+            opportunity_intent = classify_intent({
+                "normalized_name": item.get("company") or "",
+                "description": item.get("opportunity_description"),
+                "evidence": {"evidence_text": item.get("observation") or item.get("opportunity_description") or ""},
+            })
+            if opportunity_intent == "offer":
+                continue
             normalized.append({
                 "lead_id": item.get("lead_id") or item.get("domain") or url,
                 "normalized_name": item.get("company") or domain_from_url(url) or url,
                 "company_domain": item.get("domain") or domain_from_url(url),
                 "lead_type": "inferred_opportunity",
-                "country": region or item.get("country"),
+                "country": item.get("country") or region,
                 "city": item.get("city"),
                 "industry": item.get("industry"),
                 "status": "new",
